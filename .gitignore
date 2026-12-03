@@ -1,0 +1,19 @@
+# Build artifacts
+/build/
+
+# Object files
+*.o
+*.elf
+*.iso
+
+# Temporary files
+*.tmp
+*.log
+
+# Editor configurations
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
