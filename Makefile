@@ -12,7 +12,8 @@ CFLAGS = -m32 -std=gnu99 -ffreestanding -O2 \
 
 LDFLAGS = -m elf_i386 -T linker.ld
 
-C_SOURCES = kernel/kernel.c kernel/terminal.c
+C_SOURCES = kernel/kernel.c kernel/terminal.c \
+            shell/shell.c shell/keyboard.c
 
 OBJECTS = build/boot.o $(patsubst %.c,build/%.o,$(C_SOURCES))
 
@@ -25,8 +26,8 @@ build/boot.o: boot/boot.asm
 	$(AS) -f elf32 $< -o $@
 
 build/%.o: %.c
-	mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -Iinclude -c $< -o $@
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Iinclude -Ishell -c $< -o $@
 
 build/kernel.elf: $(OBJECTS) linker.ld
 	$(LD) $(LDFLAGS) -o $@ $(OBJECTS)

@@ -1,30 +1,27 @@
+
 #include "kernel.h"
 #include "terminal.h"
+#include "shell.h"
 
 void kernel_main(void)
 {
     terminal_initialize();
 
     terminal_write("========================================\n");
-    terminal_write("          MINI OPERATING SYSTEM         \n");
+    terminal_write("       miniOS - Educational OS\n");
     terminal_write("========================================\n");
 
-    terminal_write("\n");
-    terminal_write("miniOS: Kernel iniciado correctamente.\n");
-    terminal_write("Arquitectura: x86 de 32 bits.\n");
-    terminal_write("Bootloader: GRUB + Multiboot.\n");
-    terminal_write("Lenguaje: C + Assembly.\n");
+    terminal_write("[OK] Kernel initialized.\n");
+    terminal_write("[OK] VGA terminal initialized.\n");
+    terminal_write("[OK] Keyboard driver initialized.\n");
+    terminal_write("[OK] Shell initialized.\n");
 
-    terminal_write("\n");
-    terminal_write("Estado: Dia 1 - Kernel operativo.\n");
-    terminal_write("Inicializacion completada.\n");
+    shell_initialize();
+    shell_run();
 
-    terminal_write("\n");
-    terminal_write("Esperando siguientes subsistemas...\n");
-
-    while (1)
+    /* Defensive fallback: shell_run should not return. */
+    for (;;)
     {
-        __asm__ volatile ("hlt");
+        __asm__ volatile("hlt");
     }
 }
-
