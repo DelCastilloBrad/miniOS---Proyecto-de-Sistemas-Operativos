@@ -1,95 +1,148 @@
 
-#include "../process/process.h"
-
-#include <assert.h>
 #include <stdio.h>
+#include <string.h>
+#include "process.h"
+
+static int tests_passed = 0;
+static int tests_failed = 0;
+
+static void check(int condition, const char *description)
+{
+    if (condition)
+    {
+        printf("[OK] %s\n", description);
+        tests_passed++;
+    }
+    else
+    {
+        printf("[FAIL] %s\n", description);
+        tests_failed++;
+    }
+}
 
 int main(void)
 {
-    ProcessInfo info;
-
     int pid1;
     int pid2;
-    int last_pid;
-    int replacement_pid;
-
+    int pid3;
+    int pid4;
     unsigned int i;
+    ProcessInfo info;
+
+    printf("=== PROCESS MANAGER DAY 2 TESTS ===\n\n");
 
     process_init();
 
-    assert(process_get_count() == 0u);
-    printf("[OK] Process manager initialization\n");
+    check(process_get_count() == 0,
+          "Process manager initialization");
 
-    /* Validate invalid names. */
-    assert(process_create(0) == PROCESS_ERROR_INVALID_NAME);
-    assert(process_create("") == PROCESS_ERROR_INVALID_NAME);
-
-    /* Create two processes. */
     pid1 = process_create("shell");
-    pid2 = process_create("terminal");
+    pid2 = process_create("worker");
 
-    assert(pid1 == 1);
-    assert(pid2 == 2);
-    assert(process_get_count() == 2u);
+    check(pid1 > 0 && pid2 > pid1,
+          "Unique PID assignment");
 
-    printf("[OK] Process creation and PID assignment\n");
+    check(process_get_count() == 2,
+          "Process creation and active count");
 
-    /* Validate process information. */
-    assert(process_get_info(0u, &info) == 0);
-    assert(info.pid == pid1);
-    assert(info.state == PROCESS_READY);
-    assert(info.name[0] == 's');
+    check(process_get_info(0, &info) == 0 &&
+              info.pid == pid1 &&
+              strcmp(info.name, "shell") == 0 &&
+              info.state == PROCESS_READY,
+          "PCB information query");
 
-    assert(process_get_info(1u, &info) == 0);
-    assert(info.pid == pid2);
+    check(process_set_state(pid1, PROCESS_RUNNING) == 0,
+          "READY to RUNNING transition");
 
-    assert(process_get_info(2u, &info) == -1);
+    check(process_set_state(pid1, PROCESS_BLOCKED) == 0,
+          "RUNNING to BLOCKED transition");
 
-    printf("[OK] PCB information query\n");
+    check(process_set_state(pid1, PROCESS_READY) == 0,
+          "BLOCKED to READY transition");
 
-    /* Terminate the first process. */
-    assert(process_terminate(pid1) == 0);
-    assert(process_get_count() == 1u);
+    check(process_set_state(pid1, PROCESS_RUNNING) == 0,
+          "READY to RUNNING transition again");
 
-    /* A terminated process cannot be terminated again. */
-    assert(process_terminate(pid1) == -1);
+    check(process_set_state(pid1, PROCESS_NEW) == -1,
+          "Invalid state transition rejected");
 
-    /* The remaining active process should be terminal. */
-    assert(process_get_info(0u, &info) == 0);
-    assert(info.pid == pid2);
+    check(process_terminate(pid1) == 0,
+          "Process termination");
 
-    printf("[OK] Process termination\n");
+    check(process_terminate(pid1) == -1,
+          "Repeated termination rejected");
 
-    /* Fill all remaining available slots. */
-    last_pid = pid2;
+    check(process_get_count() == 1,
+          "Terminated process excluded from active count");
 
-    for (i = 0u; i < PROCESS_MAX_COUNT - 1u; i++)
+    check(process_get_info(0, &info) == 0 &&
+              info.pid == pid2,
+          "Active process enumeration");
+
+    check(process_get_info(1, &info) == -1,
+          "Invalid process index rejected");
+
+    check(process_get_info(0, NULL) == -1,
+          "Null output pointer rejected");
+
+    check(process_create("") == -1 &&
+              process_create(NULL) == -1,
+          "Invalid process names rejected");
+
+    /*
+     * Fill all available slots.
+     * One previous slot is reusable because pid1 terminated.
+     */
+    for (i = 0; i < PROCESS_MAX - 1; i++)
     {
-        last_pid = process_create("worker");
-        assert(last_pid > 0);
+        char name[PROCESS_NAME_MAX + 1];
+        unsigned int j;
+
+        const char prefix[] = "task";
+
+        for (j = 0; j < sizeof(prefix); j++)
+            name[j] = prefix[j];
+
+        name[sizeof(prefix) - 1] = '\0';
+
+        name[4] = (char)('0' + (i % 10));
+        name[5] = '\0';
+
+        if (process_create(name) < 0)
+            break;
     }
 
-    assert(process_get_count() == PROCESS_MAX_COUNT);
+    check(process_get_count() == PROCESS_MAX,
+          "Process table capacity");
 
-    /* Creating another process must fail. */
-    assert(process_create("overflow") == PROCESS_ERROR_FULL);
+    check(process_create("overflow") == -1,
+          "Process table overflow rejected");
 
-    printf("[OK] Process table capacity limit\n");
+    check(process_terminate(pid2) == 0,
+          "Free process table slot");
 
-    /* Reuse the terminated process slot. */
-    assert(process_terminate(pid2) == 0);
+    pid3 = process_create("replacement");
 
-    replacement_pid = process_create("replacement");
+    check(pid3 > pid2,
+          "Slot reuse with a new unique PID");
 
-    assert(replacement_pid > last_pid);
-    assert(process_get_count() == PROCESS_MAX_COUNT);
+    check(process_get_info(0, &info) == 0,
+          "Process information remains accessible");
 
-    printf("[OK] PCB slot reuse and unique PID\n");
+    pid4 = process_create("last");
 
-    /* Validate invalid queries. */
-    assert(process_get_info(0u, 0) == -1);
+    check(pid4 == -1,
+          "Capacity remains enforced after slot reuse");
 
-    printf("\nAll process manager tests passed.\n");
+    printf("\nTests passed: %d\n", tests_passed);
+    printf("Tests failed: %d\n", tests_failed);
 
-    return 0;
+    if (tests_failed == 0)
+    {
+        printf("\nAll process manager Day 2 tests passed.\n");
+        return 0;
+    }
+
+    printf("\nSome process manager tests failed.\n");
+    return 1;
 }

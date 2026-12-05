@@ -1,75 +1,71 @@
 
-# Process Manager — Design
+# Process Manager — miniOS
 
-## 1. Objective
+## 1. Objetivo
 
-Implement the initial process management subsystem for miniOS.
-
-The module provides process creation, termination, identification,
-state management, and process information queries.
+Implementar un gestor lógico de procesos para miniOS que permita
+crear, identificar, consultar, cambiar el estado y finalizar procesos.
 
 ## 2. Process Control Block (PCB)
 
-Each process is represented internally by a ProcessControlBlock
-structure containing:
+Cada proceso se representa mediante una estructura ProcessInfo.
 
-- PID: unique process identifier.
-- Name: process name.
-- State: current process state.
-- Occupied: indicates whether the table slot has been used.
+| Campo | Descripción |
+|---|---|
+| pid | Identificador único |
+| name | Nombre del proceso |
+| state | Estado actual |
+| arrival_time | Tiempo de llegada |
+| burst_time | Ráfaga estimada |
+| remaining_time | Tiempo restante |
+| waiting_time | Tiempo de espera |
+| turnaround_time | Tiempo de retorno |
 
-## 3. Process States
+Los campos de planificación se inicializan en cero y se utilizarán
+en la siguiente etapa del proyecto.
 
-The following states are defined:
+## 3. Estados
 
-- NEW: process has been created.
-- READY: process is waiting for CPU allocation.
-- RUNNING: process is executing.
-- BLOCKED: process is waiting for an event or resource.
-- TERMINATED: process has finished or has been terminated.
+- NEW: proceso creado, aún no preparado.
+- READY: proceso preparado para ejecutarse.
+- RUNNING: proceso seleccionado para ejecución.
+- BLOCKED: proceso que espera un evento o recurso.
+- TERMINATED: proceso finalizado.
 
-Current implementation:
+En esta versión, process_create() asigna directamente READY.
 
-- Creation: READY.
-- Termination: TERMINATED.
+## 4. Operaciones públicas
 
-Other state transitions will be implemented as the scheduler
-and execution mechanisms are integrated.
+- process_init(): inicializa la tabla.
+- process_create(name): registra un proceso y devuelve su PID.
+- process_terminate(pid): finaliza un proceso.
+- process_set_state(pid, state): cambia el estado si la transición es válida.
+- process_get_count(): devuelve la cantidad de procesos activos.
+- process_get_info(index, out): consulta un proceso activo por posición.
+- process_state_name(state): devuelve el nombre textual de un estado.
 
-## 4. Process Table
+## 5. Estructura interna
 
-The process manager uses a static table with a capacity
-of 16 processes.
+La tabla tiene una capacidad máxima de 16 procesos.
+Los espacios de procesos terminados pueden reutilizarse.
+Los PID no se reutilizan durante la ejecución normal del gestor.
 
-Dynamic memory allocation is not required.
+## 6. Alcance y limitaciones
 
-Terminated PCB slots can be reused, but PIDs remain unique
-during the current manager lifetime.
+El gestor administra metadatos y estados de procesos.
+No crea tareas ejecutables, no cambia el contexto de CPU y no
+implementa multitarea real.
 
-## 5. Public Interface
+FCFS y Round Robin se implementarán en la siguiente etapa.
 
-- process_init()
-- process_create()
-- process_terminate()
-- process_get_count()
-- process_get_info()
+## 7. Pruebas
 
-## 6. Limitations
-
-- No CPU scheduling is implemented yet.
-- FCFS and Round Robin are pending.
-- No real context switching is implemented.
-- Process isolation is not implemented.
-- Process states are currently managed as educational
-  kernel data structures.
-
-## 7. Integration
-
-The Shell will eventually use this module to implement:
-
-- run
-- ps
-- kill
-- sched
-
-The scheduler will use the process table in a later stage.
+Se verifican:
+- Inicialización.
+- Creación y asignación de PID.
+- Consulta del PCB.
+- Transiciones válidas e inválidas.
+- Finalización.
+- Capacidad máxima.
+- Reutilización de espacios.
+- Unicidad de PID.
