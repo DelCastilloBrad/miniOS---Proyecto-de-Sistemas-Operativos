@@ -1,84 +1,70 @@
+# Hilos y sincronización — miniOS
 
-# Threads and Synchronization — Design
+## Día 2: Validación e integración
 
-## 1. Objective
+### 1. Hilos cooperativos
 
-Implement the initial thread management and synchronization
-subsystems for miniOS.
+El gestor de hilos admite un máximo de 8 hilos.
 
-## 2. Thread Control Block (TCB)
+Cada hilo cuenta con:
+- Un identificador de hilo (TID) único.
+- Un estado de ejecución.
+- Una función de *callback* (retrollamada).
+- Un puntero de contexto.
 
-Each thread contains:
+El planificador utiliza una ejecución cooperativa de tipo *round-robin* (turno rotativo).
+Cada hilo en estado «listo» (*READY*) ejecuta un paso de su *callback* por cada ronda.
 
-- TID: unique thread identifier.
-- Name: thread name.
-- State: current execution state.
-- Step: function executed during each scheduler round.
-- Context: pointer to thread-specific data.
-- Occupied: indicates whether the table slot is in use.
+El *callback* devuelve:
+- 0: continuar la ejecución.
+- 1: hilo completado.
+- -1: error de ejecución.
 
-## 3. Thread States
+Esta implementación no realiza cambios de contexto a nivel de hardware
+ni multitarea apropiativa (*preemptive multitasking*).
 
-- READY: thread is ready to execute.
-- RUNNING: thread is executing its current step.
-- BLOCKED: thread is waiting for a resource.
-- TERMINATED: thread has finished.
+### 2. Sincronización
 
-## 4. Scheduling Model
+El módulo de sincronización proporciona:
 
-The initial implementation uses cooperative step-based scheduling.
+- Gestión de propiedad y exclusión mediante *mutex*.
+- Operaciones con semáforos contadores.
+- Validación de operaciones no válidas.
 
-Each scheduling round executes one step of every READY thread.
+La implementación actual modela la sincronización de forma lógica.
+No ofrece operaciones atómicas, seguridad frente a interrupciones
+ni colas de espera reales.
 
-The implementation does not perform CPU context switching,
-stack switching, timer interrupts, or preemptive scheduling.
+### 3. Detección de interbloqueos (*deadlocks*)
 
-## 5. Synchronization
+El detector de interbloqueos utiliza:
 
-### Mutex
+- Una matriz de asignación.
+- Una matriz de solicitud.
+- Un vector de recursos disponibles.
+- Un vector de trabajo (*work vector*).
+- Un vector de finalización (*finish vector*).
 
-The mutex stores:
+Identifica los procesos que no pueden completarse con los
+recursos disponibles en ese momento.
 
-- Locked state.
-- Owner TID.
+### 4. Validación
 
-Only the owner can release the mutex.
+El módulo se valida mediante pruebas en el sistema anfitrión (*host*)
+y mediante compilación *freestanding* (independiente) de 32 bits.
 
-### Semaphore
+La cobertura de las pruebas incluye:
+- Creación y ejecución de hilos.
+- Capacidad de hilos.
+- Propiedad de *mutex*.
+- Límites de semáforos.
+- Asignación segura de recursos.
+- Detección de interbloqueos.
 
-The semaphore stores:
+### 5. Integración
 
-- Current resource count.
-- Maximum resource count.
+Las interfaces públicas están diseñadas para ser invocadas por
+el núcleo (*kernel*) o el *shell*, sin exponer las tablas internas.
 
-The wait operation decreases the count when resources
-are available. Signal increases the count without exceeding
-the configured maximum.
-
-The current implementation reports unavailable resources
-instead of blocking and waking threads.
-
-## 6. Demonstration
-
-Two cooperative threads increment a shared counter.
-
-Each thread performs five increments under mutex protection.
-
-Expected result: 10.
-
-## 7. Limitations
-
-- No real CPU context switching.
-- No preemptive execution.
-- No timer interrupts.
-- No real blocking queues or wake-up mechanism.
-- Synchronization primitives are initial cooperative models.
-
-## 8. Integration
-
-The Shell will eventually invoke:
-
-- threads
-- sync
-
-The deadlock subsystem is implemented separately.
+No se realizan modificaciones en el núcleo ni en el *Makefile*
+directamente desde la rama de este módulo.
