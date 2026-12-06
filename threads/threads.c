@@ -1,6 +1,5 @@
 
 #include "threads.h"
-#include "sync.h"
 
 #include <limits.h>
 
@@ -243,89 +242,3 @@ int thread_get_info(unsigned int index, ThreadInfo *out)
 
     return -1;
 }
-
-/* Shared counter demonstration. */
-typedef struct
-{
-    KernelMutex *mutex;
-    unsigned int *counter;
-    unsigned int completed_steps;
-    unsigned int total_steps;
-} CounterTask;
-
-static int counter_step(int tid, void *context)
-{
-    CounterTask *task = (CounterTask *)context;
-
-    if (task == 0)
-    {
-        return -1;
-    }
-
-    if (task->completed_steps >= task->total_steps)
-    {
-        return 1;
-    }
-
-    if (mutex_lock(task->mutex, tid) != 0)
-    {
-        return 0;
-    }
-
-    (*task->counter)++;
-    task->completed_steps++;
-
-    mutex_unlock(task->mutex, tid);
-
-    if (task->completed_steps >= task->total_steps)
-    {
-        return 1;
-    }
-
-    return 0;
-}
-
-/* Run two cooperative threads sharing a protected counter. */
-int threads_demo(void)
-{
-    static KernelMutex mutex;
-    static unsigned int shared_counter;
-
-    static CounterTask task_a;
-    static CounterTask task_b;
-
-    int tid_a;
-    int tid_b;
-
-    threads_init();
-
-    mutex_init(&mutex);
-
-    shared_counter = 0u;
-
-    task_a.mutex = &mutex;
-    task_a.counter = &shared_counter;
-    task_a.completed_steps = 0u;
-    task_a.total_steps = 5u;
-
-    task_b.mutex = &mutex;
-    task_b.counter = &shared_counter;
-    task_b.completed_steps = 0u;
-    task_b.total_steps = 5u;
-
-    tid_a = thread_create("counter_A", counter_step, &task_a);
-    tid_b = thread_create("counter_B", counter_step, &task_b);
-
-    if (tid_a < 0 || tid_b < 0)
-    {
-        return -1;
-    }
-
-    if (threads_run(10u) != 0)
-    {
-        return -1;
-    }
-
-    return (shared_counter == 10u) ? 0 : -1;
-}
-    
