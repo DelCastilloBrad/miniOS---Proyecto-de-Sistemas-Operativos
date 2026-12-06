@@ -54,10 +54,12 @@ int io_read(char *buffer, unsigned int capacity)
         return -1;
     }
 
-    while (input_position < input_length && count < capacity)
+    while (input_position < input_length && count < capacity - 1)
     {
         buffer[count++] = input_buffer[input_position++];
     }
+
+    buffer[count] = '\0';
 
     return (int)count;
 }
