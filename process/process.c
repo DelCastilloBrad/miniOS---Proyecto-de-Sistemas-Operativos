@@ -90,6 +90,99 @@ static int valid_transition(ProcessState current, ProcessState next)
     }
 }
 
+/* Reset scheduling output metrics while keeping arrival_time and burst_time. */
+static void reset_schedule_metrics(ProcessInfo *process)
+{
+    process->remaining_time = process->burst_time;
+    process->start_time = 0u;
+    process->completion_time = 0u;
+    process->waiting_time = 0u;
+    process->turnaround_time = 0u;
+}
+
+/* Collect active schedulable processes and sort by (arrival_time, pid). */
+static unsigned int collect_sorted_processes(unsigned int *order)
+{
+    unsigned int count = 0u;
+    unsigned int i;
+
+    for (i = 0u; i < PROCESS_MAX; i++)
+    {
+        if (process_used[i] &&
+            (process_table[i].state == PROCESS_READY ||
+             process_table[i].state == PROCESS_RUNNING) &&
+            process_table[i].burst_time > 0u)
+        {
+            order[count++] = i;
+        }
+    }
+
+    for (i = 1u; i < count; i++)
+    {
+        unsigned int key = order[i];
+        unsigned int j = i;
+
+        while (j > 0u)
+        {
+            const ProcessInfo *prev = &process_table[order[j - 1u]];
+            const ProcessInfo *curr = &process_table[key];
+
+            if (prev->arrival_time < curr->arrival_time ||
+                (prev->arrival_time == curr->arrival_time &&
+                 prev->pid <= curr->pid))
+            {
+                break;
+            }
+
+            order[j] = order[j - 1u];
+            j--;
+        }
+
+        order[j] = key;
+    }
+
+    return count;
+}
+
+static void record_slice(
+    SchedulerSlice *slices,
+    unsigned int slice_capacity,
+    unsigned int *slice_count,
+    int pid,
+    unsigned int start_time,
+    unsigned int end_time)
+{
+    if (slices != 0 && *slice_count < slice_capacity)
+    {
+        slices[*slice_count].pid = pid;
+        slices[*slice_count].start_time = start_time;
+        slices[*slice_count].end_time = end_time;
+    }
+
+    (*slice_count)++;
+}
+
+static void write_slice_count(
+    SchedulerSlice *slices,
+    unsigned int slice_capacity,
+    unsigned int *out_slice_count,
+    unsigned int total_slices)
+{
+    if (out_slice_count == 0)
+    {
+        return;
+    }
+
+    if (slices != 0 && total_slices > slice_capacity)
+    {
+        *out_slice_count = slice_capacity;
+    }
+    else
+    {
+        *out_slice_count = total_slices;
+    }
+}
+
 void process_init(void)
 {
     unsigned int i;
@@ -101,9 +194,7 @@ void process_init(void)
         process_table[i].state = PROCESS_TERMINATED;
         process_table[i].arrival_time = 0u;
         process_table[i].burst_time = 0u;
-        process_table[i].remaining_time = 0u;
-        process_table[i].waiting_time = 0u;
-        process_table[i].turnaround_time = 0u;
+        reset_schedule_metrics(&process_table[i]);
         process_used[i] = 0;
     }
 
@@ -117,12 +208,12 @@ int process_create(const char *name)
 
     if (process_copy_name(validated_name, name) != 0)
     {
-        return -1;
+        return PROCESS_ERROR_INVALID_NAME;
     }
 
     if (next_pid > (unsigned int)INT_MAX)
     {
-        return -1;
+        return PROCESS_ERROR_PID_EXHAUSTED;
     }
 
     for (i = 0u; i < PROCESS_MAX; i++)
@@ -137,9 +228,7 @@ int process_create(const char *name)
 
             process->arrival_time = 0u;
             process->burst_time = 0u;
-            process->remaining_time = 0u;
-            process->waiting_time = 0u;
-            process->turnaround_time = 0u;
+            reset_schedule_metrics(process);
 
             process_used[i] = 1;
 
@@ -147,7 +236,7 @@ int process_create(const char *name)
         }
     }
 
-    return -1;
+    return PROCESS_ERROR_FULL;
 }
 
 int process_terminate(int pid)
@@ -193,6 +282,259 @@ int process_set_state(int pid, ProcessState new_state)
     return 0;
 }
 
+int process_set_burst(
+    int pid,
+    unsigned int arrival_time,
+    unsigned int burst_time)
+{
+    int index = find_process(pid);
+    ProcessInfo *process;
+
+    if (index < 0)
+    {
+        return PROCESS_INVALID_PID;
+    }
+
+    if (burst_time == 0u || arrival_time > UINT_MAX - burst_time)
+    {
+        return PROCESS_ERROR_INVALID_ARG;
+    }
+
+    process = &process_table[index];
+    process->arrival_time = arrival_time;
+    process->burst_time = burst_time;
+    reset_schedule_metrics(process);
+
+    return 0;
+}
+
+int process_advance_pid(unsigned int next_value)
+{
+    if (next_value < next_pid || next_value > (unsigned int)INT_MAX + 1u)
+    {
+        return PROCESS_ERROR_INVALID_ARG;
+    }
+
+    next_pid = next_value;
+    return 0;
+}
+
+static void enqueue_arrived_processes(
+    const unsigned int *order,
+    unsigned int count,
+    unsigned int current_time,
+    unsigned int *next_arrival,
+    unsigned int *queue,
+    unsigned int *tail,
+    unsigned int *queued)
+{
+    while (*next_arrival < count &&
+           process_table[order[*next_arrival]].arrival_time <= current_time)
+    {
+        queue[*tail] = *next_arrival;
+        *tail = (*tail + 1u) % PROCESS_MAX;
+        (*queued)++;
+        (*next_arrival)++;
+    }
+}
+
+static int validate_schedule_timeline(
+    const unsigned int *order,
+    unsigned int count)
+{
+    unsigned int sim_time = 0u;
+    unsigned int i;
+
+    for (i = 0u; i < count; i++)
+    {
+        const ProcessInfo *process = &process_table[order[i]];
+        unsigned int start = (sim_time > process->arrival_time)
+                                 ? sim_time
+                                 : process->arrival_time;
+
+        if (start > UINT_MAX - process->burst_time)
+        {
+            return PROCESS_ERROR_INVALID_ARG;
+        }
+
+        sim_time = start + process->burst_time;
+    }
+
+    return 0;
+}
+
+int process_schedule_fcfs(
+    SchedulerSlice *slices,
+    unsigned int slice_capacity,
+    unsigned int *out_slice_count)
+{
+    unsigned int order[PROCESS_MAX];
+    unsigned int count;
+    unsigned int current_time = 0u;
+    unsigned int slice_count = 0u;
+    unsigned int i;
+
+    if (slices == 0 && slice_capacity > 0u)
+    {
+        return PROCESS_ERROR_INVALID_ARG;
+    }
+
+    count = collect_sorted_processes(order);
+
+    if (count == 0u)
+    {
+        write_slice_count(slices, slice_capacity, out_slice_count, 0u);
+        return PROCESS_ERROR_NO_PROCESSES;
+    }
+
+    if (validate_schedule_timeline(order, count) != 0)
+    {
+        return PROCESS_ERROR_INVALID_ARG;
+    }
+
+    for (i = 0u; i < count; i++)
+    {
+        ProcessInfo *process = &process_table[order[i]];
+        unsigned int start = (current_time > process->arrival_time)
+                                 ? current_time
+                                 : process->arrival_time;
+        unsigned int end = start + process->burst_time;
+
+        process->start_time = start;
+        process->completion_time = end;
+        process->waiting_time = start - process->arrival_time;
+        process->turnaround_time = end - process->arrival_time;
+        process->remaining_time = 0u;
+        process->state = PROCESS_READY;
+
+        record_slice(
+            slices, slice_capacity, &slice_count, process->pid, start, end);
+        current_time = end;
+    }
+
+    write_slice_count(slices, slice_capacity, out_slice_count, slice_count);
+    return (int)count;
+}
+
+int process_schedule_rr(
+    unsigned int quantum,
+    SchedulerSlice *slices,
+    unsigned int slice_capacity,
+    unsigned int *out_slice_count)
+{
+    unsigned int order[PROCESS_MAX];
+    unsigned int remaining[PROCESS_MAX];
+    unsigned int first_start[PROCESS_MAX];
+    int started[PROCESS_MAX];
+    unsigned int queue[PROCESS_MAX];
+    unsigned int head = 0u;
+    unsigned int tail = 0u;
+    unsigned int queued = 0u;
+    unsigned int next_arrival = 0u;
+    unsigned int completed = 0u;
+    unsigned int current_time = 0u;
+    unsigned int slice_count = 0u;
+    unsigned int count;
+    unsigned int i;
+
+    if (quantum == 0u || (slices == 0 && slice_capacity > 0u))
+    {
+        return PROCESS_ERROR_INVALID_ARG;
+    }
+
+    count = collect_sorted_processes(order);
+
+    if (count == 0u)
+    {
+        write_slice_count(slices, slice_capacity, out_slice_count, 0u);
+        return PROCESS_ERROR_NO_PROCESSES;
+    }
+
+    if (validate_schedule_timeline(order, count) != 0)
+    {
+        return PROCESS_ERROR_INVALID_ARG;
+    }
+
+    for (i = 0u; i < count; i++)
+    {
+        ProcessInfo *process = &process_table[order[i]];
+
+        reset_schedule_metrics(process);
+        remaining[i] = process->burst_time;
+        first_start[i] = 0u;
+        started[i] = 0;
+    }
+
+    while (completed < count)
+    {
+        unsigned int cur;
+        ProcessInfo *process;
+        unsigned int exec;
+        unsigned int end;
+
+        if (queued == 0u)
+        {
+            unsigned int arrival = process_table[order[next_arrival]].arrival_time;
+
+            if (current_time < arrival)
+            {
+                current_time = arrival;
+            }
+
+            enqueue_arrived_processes(
+                order, count, current_time,
+                &next_arrival, queue, &tail, &queued);
+        }
+
+        cur = queue[head];
+        head = (head + 1u) % PROCESS_MAX;
+        queued--;
+
+        process = &process_table[order[cur]];
+
+        if (!started[cur])
+        {
+            started[cur] = 1;
+            first_start[cur] = current_time;
+        }
+
+        exec = (remaining[cur] < quantum) ? remaining[cur] : quantum;
+        end = current_time + exec;
+
+        record_slice(
+            slices, slice_capacity, &slice_count, process->pid, current_time, end);
+
+        current_time = end;
+        remaining[cur] -= exec;
+
+        /* Enqueue new arrivals up to current_time before re-queuing cur. */
+        enqueue_arrived_processes(
+            order, count, current_time,
+            &next_arrival, queue, &tail, &queued);
+
+        if (remaining[cur] > 0u)
+        {
+            queue[tail] = cur;
+            tail = (tail + 1u) % PROCESS_MAX;
+            queued++;
+        }
+        else
+        {
+            process->start_time = first_start[cur];
+            process->completion_time = current_time;
+            process->turnaround_time = current_time - process->arrival_time;
+            process->waiting_time =
+                process->turnaround_time - process->burst_time;
+            process->remaining_time = 0u;
+            process->state = PROCESS_READY;
+            completed++;
+        }
+    }
+
+    write_slice_count(slices, slice_capacity, out_slice_count, slice_count);
+    return (int)count;
+}
+
 unsigned int process_get_count(void)
 {
     unsigned int i;
@@ -225,7 +567,6 @@ int process_get_info(unsigned int index, ProcessInfo *out)
         if (process_used[i] &&
             process_table[i].state != PROCESS_TERMINATED)
         {
-
             if (current == index)
             {
                 *out = process_table[i];
@@ -237,6 +578,25 @@ int process_get_info(unsigned int index, ProcessInfo *out)
     }
 
     return -1;
+}
+
+int process_get_by_pid(int pid, ProcessInfo *out)
+{
+    int index;
+
+    if (out == 0)
+    {
+        return -1;
+    }
+
+    index = find_process(pid);
+    if (index < 0)
+    {
+        return -1;
+    }
+
+    *out = process_table[index];
+    return 0;
 }
 
 const char *process_state_name(ProcessState state)
