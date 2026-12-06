@@ -3,11 +3,10 @@
 
 /*
  * Public entry points for the Santiago module.
- * These functions are demonstrations, not hardware operations.
+ * Return 0 on success and -1 on demonstration failure.
  */
-
-void threads_demo(void);
-void synchronization_demo(void);
-void deadlock_demo(void);
+int threads_demo(void);
+int synchronization_demo(void);
+int deadlock_demo(void);
 
 #endif
