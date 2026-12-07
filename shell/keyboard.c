@@ -5,6 +5,7 @@ static int shift_active;
 static int caps_lock_active;
 static int altgr_active;
 static int extended_scancode;
+static int ignore_e1_bytes;
 static int dead_key;
 
 /*
@@ -207,6 +208,7 @@ void keyboard_init(void)
     caps_lock_active = 0;
     altgr_active = 0;
     extended_scancode = 0;
+    ignore_e1_bytes = 0;
     dead_key = 0;
 }
 
@@ -256,9 +258,18 @@ char keyboard_getchar(void)
             continue;
         }
 
-        /* Ignore the remaining bytes of special sequences. */
+        /* Discard remaining bytes of E1 extended sequences (e.g. Pause). */
         if (scancode == 0xE1)
+        {
+            ignore_e1_bytes = 2;
             continue;
+        }
+
+        if (ignore_e1_bytes > 0)
+        {
+            ignore_e1_bytes--;
+            continue;
+        }
 
         /* Key release */
         if (scancode & 0x80)
@@ -270,6 +281,10 @@ char keyboard_getchar(void)
 
             continue;
         }
+
+        /* Backspace */
+        if (scancode == 0x0E)
+            return '\b';
 
         /* Shift */
         if (scancode == 0x2A || scancode == 0x36)

@@ -19,6 +19,30 @@ static void terminal_put_entry(char character)
         ((u16)VGA_COLOR << 8) | (unsigned char)character;
 }
 
+static void terminal_scroll(void)
+{
+    unsigned int r;
+    unsigned int c;
+
+    for (r = 1; r < VGA_HEIGHT; r++)
+    {
+        for (c = 0; c < VGA_WIDTH; c++)
+        {
+            VGA_MEMORY[(r - 1) * VGA_WIDTH + c] =
+                VGA_MEMORY[r * VGA_WIDTH + c];
+        }
+    }
+
+    for (c = 0; c < VGA_WIDTH; c++)
+    {
+        VGA_MEMORY[(VGA_HEIGHT - 1) * VGA_WIDTH + c] =
+            ((u16)VGA_COLOR << 8) | ' ';
+    }
+
+    row = VGA_HEIGHT - 1;
+    column = 0;
+}
+
 void terminal_initialize(void)
 {
     row = 0;
@@ -32,34 +56,50 @@ void terminal_initialize(void)
     }
 }
 
-void terminal_write(const char *message)
+void terminal_putchar(char character)
 {
-    while (*message != '\0')
+    if (character == '\n')
     {
-        if (*message == '\n')
+        column = 0;
+        row++;
+    }
+    else if (character == '\b')
+    {
+        if (column > 0)
+        {
+            column--;
+            terminal_put_entry(' ');
+        }
+        return;
+    }
+    else
+    {
+        terminal_put_entry(character);
+        column++;
+
+        if (column >= VGA_WIDTH)
         {
             column = 0;
             row++;
         }
-        else
-        {
-            terminal_put_entry(*message);
-            column++;
+    }
 
-            if (column >= VGA_WIDTH)
-            {
-                column = 0;
-                row++;
-            }
-        }
-
-        if (row >= VGA_HEIGHT)
-        {
-            row = 0;
-            column = 0;
-        }
-
-        message++;
+    if (row >= VGA_HEIGHT)
+    {
+        terminal_scroll();
     }
 }
 
+void terminal_write(const char *message)
+{
+    if (message == 0)
+    {
+        return;
+    }
+
+    while (*message != '\0')
+    {
+        terminal_putchar(*message);
+        message++;
+    }
+}
