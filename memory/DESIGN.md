@@ -1,69 +1,30 @@
-# Módulos Jose — miniOS
+# Gestor de Memoria y Paginación FIFO — miniOS
 
-## Día 2: Validación y robustez
+## 1. Objetivo
 
-### 1. Gestión de memoria
+Simular un subsistema de memoria virtual paginada con reemplazo de páginas **FIFO** (*First-In, First-Out*) en entorno *freestanding* sin asignador dinámico.
 
-El módulo de memoria simula memoria virtual con:
+## 2. Parámetros y Estructuras ([memory.h](memory.h))
 
-- 16 páginas virtuales.
-- 4 marcos físicos simulados.
-- 256 bytes por página.
-- Reemplazo de páginas mediante el algoritmo FIFO.
+- `MEMORY_PAGE_SIZE`: `256` bytes por página (metadatos simbólicos).
+- `MEMORY_MAX_PAGES`: `16` páginas virtuales (`0..15`).
+- `MEMORY_FRAME_COUNT`: `4` marcos físicos simulados (`0..3`).
 
-La validación incluye:
-- Asignación consecutiva de páginas.
-- Acceso a páginas.
-- Orden de reemplazo FIFO.
-- Consultas de información sobre páginas.
-- Liberación de memoria.
-- Validación de estadísticas.
+Estructuras públicas:
+- `PageEntry`: `allocated`, `present`, `frame_index` (`-1` si no está residente).
+- `FrameEntry`: `occupied`, `page_index`, `loaded_at` (reloj lógico monotónico `allocation_clock`).
+- `MemoryStats`: `allocated_pages`, `resident_pages`, `page_faults`, `replacements`, `free_frames`.
 
-Se trata de una simulación por software. No configura
-la MMU x86 ni las tablas de páginas a nivel de hardware.
+## 3. API Pública
 
-### 2. Entrada y salida
+- `void memory_init(void)`: reinicia tablas de páginas/marcos y contadores.
+- `int memory_alloc_pages(unsigned int count, unsigned int *first_page)`: reserva `count` páginas contiguas (*first-fit*); devuelve `0` o `-1`.
+- `int memory_free_pages(unsigned int first_page, unsigned int count)`: valida que todo el rango esté asignado, libera marcos ocupados y páginas; devuelve `0` o `-1`.
+- `int memory_access(unsigned int page_index)`: si la página está presente, devuelve su `frame_index`; si produce fallo de página, incrementa `page_faults`, busca un marco libre o desaloja el marco con menor `loaded_at` (FIFO, incrementando `replacements`).
+- `int memory_is_allocated(unsigned int page_index)` y `int memory_is_resident(unsigned int page_index)`: devuelven `1` o `0` (con validación de rango).
+- `void memory_get_stats(MemoryStats *stats)`, `int memory_get_page_info(...)`, `int memory_get_frame_info(...)`: consultas de estado.
 
-El módulo de E/S utiliza búferes de memoria lógica.
+## 4. Manejo de Errores y Alcance
 
-La validación incluye:
-- Envío de datos de entrada.
-- Consumo de datos de entrada.
-- Escritura de salida.
-- Recuperación de salida.
-- Rechazo de punteros nulos.
-- Validación de capacidad.
-- Rechazo de datos que exceden el tamaño permitido.
-
-Este módulo no se comunica con dispositivos físicos.
-
-### 3. Sistema de archivos virtual
-
-El sistema de archivos reside en la memoria RAM y es volátil.
-
-Configuración:
-- Máximo de 8 archivos.
-- Longitud máxima del nombre de archivo: 23 caracteres.
-- Longitud máxima del contenido: 127 bytes.
-
-La validación incluye:
-- Creación de archivos.
-- Rechazo de archivos duplicados.
-- Lectura y escritura.
-- Listado de archivos.
-- Eliminación de archivos.
-- Gestión de archivos inexistentes.
-- Límites de capacidad.
-- Reutilización de espacios (slots) de archivos eliminados.
-
-Los archivos se pierden al reiniciar el núcleo (kernel).
-
-### 4. Integración
-
-Las API públicas permanecen independientes del núcleo.
-
-Los módulos pueden ser invocados por otros componentes sin
-acceder a sus tablas internas.
-
-El Makefile del núcleo y los módulos desarrollados por otros miembros
-del equipo no se modifican en esta rama.
+- Todas las funciones rechazan punteros nulos, `count == 0` y rangos fuera de `0..15` o `0..3` devolviendo `-1` (o `0` en predicados booleanos).
+- **Simulación por software:** no configura la MMU x86, el registro `CR3` ni almacena contenido real en bloques de 256 bytes.

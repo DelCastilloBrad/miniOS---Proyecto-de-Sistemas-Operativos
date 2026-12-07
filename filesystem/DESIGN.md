@@ -1,69 +1,30 @@
-# Módulos Jose — miniOS
+# Sistema de Archivos Virtual en RAM — miniOS
 
-## Día 2: Validación y robustez
+## 1. Objetivo
 
-### 1. Gestión de memoria
+Implementar un sistema de archivos volátil en memoria RAM con operaciones CRUD básicas y validación estricta de nombres, capacidad e integridad de cadenas.
 
-El módulo de memoria simula memoria virtual con:
+## 2. Límites y Estructuras ([filesystem.h](filesystem.h))
 
-- 16 páginas virtuales.
-- 4 marcos físicos simulados.
-- 256 bytes por página.
-- Reemplazo de páginas mediante el algoritmo FIFO.
+- `FS_MAX_FILES`: `8` archivos simultáneos en `file_table`.
+- `FS_NAME_SIZE`: `24` bytes (longitud máxima de nombre: **23 caracteres** + `'\0'`).
+- `FS_FILE_SIZE`: `128` bytes (longitud máxima de contenido: **127 bytes** de texto + `'\0'`).
 
-La validación incluye:
-- Asignación consecutiva de páginas.
-- Acceso a páginas.
-- Orden de reemplazo FIFO.
-- Consultas de información sobre páginas.
-- Liberación de memoria.
-- Validación de estadísticas.
+Estructuras públicas:
+- `VirtualFile`: `used`, `name[24]`, `data[128]`, `size`.
+- `FileInfo`: `name[24]`, `size` (usada al listar archivos activos).
 
-Se trata de una simulación por software. No configura
-la MMU x86 ni las tablas de páginas a nivel de hardware.
+## 3. API Pública
 
-### 2. Entrada y salida
+- `void filesystem_init(void)`: limpia toda la tabla de archivos (`used = 0`, `size = 0`, buffers en `'\0'`).
+- `int filesystem_create(const char *name)`: crea un archivo vacío reutilizando el primer slot libre; rechaza nombres nulos, vacíos (`""`), `>= 24` chars, duplicados o tabla llena (`-1`).
+- `int filesystem_write(const char *name, const char *data)`: sobrescribe el contenido del archivo existente si `strlen(data) < FS_FILE_SIZE`; devuelve `0` o `-1`.
+- `int filesystem_read(const char *name, char *buffer, unsigned int capacity)`: copia el contenido y añade `'\0'` si `capacity > size`; devuelve bytes leídos o `-1`.
+- `int filesystem_delete(const char *name)`: marca `used = 0`, limpia `name` y `data` con `'\0'` y libera el slot para reutilización.
+- `int filesystem_list(FileInfo *files, unsigned int capacity)`: rellena `files` con los archivos activos y devuelve la cantidad (o `-1` si `capacity` es insuficiente).
+- `int filesystem_exists(const char *name)`: devuelve `1` si existe, `0` en caso contrario.
 
-El módulo de E/S utiliza búferes de memoria lógica.
+## 4. Manejo de Errores y Alcance
 
-La validación incluye:
-- Envío de datos de entrada.
-- Consumo de datos de entrada.
-- Escritura de salida.
-- Recuperación de salida.
-- Rechazo de punteros nulos.
-- Validación de capacidad.
-- Rechazo de datos que exceden el tamaño permitido.
-
-Este módulo no se comunica con dispositivos físicos.
-
-### 3. Sistema de archivos virtual
-
-El sistema de archivos reside en la memoria RAM y es volátil.
-
-Configuración:
-- Máximo de 8 archivos.
-- Longitud máxima del nombre de archivo: 23 caracteres.
-- Longitud máxima del contenido: 127 bytes.
-
-La validación incluye:
-- Creación de archivos.
-- Rechazo de archivos duplicados.
-- Lectura y escritura.
-- Listado de archivos.
-- Eliminación de archivos.
-- Gestión de archivos inexistentes.
-- Límites de capacidad.
-- Reutilización de espacios (slots) de archivos eliminados.
-
-Los archivos se pierden al reiniciar el núcleo (kernel).
-
-### 4. Integración
-
-Las API públicas permanecen independientes del núcleo.
-
-Los módulos pueden ser invocados por otros componentes sin
-acceder a sus tablas internas.
-
-El Makefile del núcleo y los módulos desarrollados por otros miembros
-del equipo no se modifican en esta rama.
+- **Volatilidad:** los archivos residen exclusivamente en RAM estática y se pierden al reiniciar el kernel.
+- **Formato de datos:** `filesystem_write` opera sobre cadenas terminadas en `'\0'` (sin modo *append* ni datos binarios con NUL embebidos).
