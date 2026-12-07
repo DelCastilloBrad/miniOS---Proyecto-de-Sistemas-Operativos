@@ -110,9 +110,9 @@ gcc -std=gnu99 -Wall -Wextra -Werror -Imemory -Iio -Ifilesystem \
 ## Equipo y División de Módulos
 
 - **Renato:** `boot/`, `kernel/`, `shell/`, `Makefile`, `linker.ld` — arranque, VGA, teclado LatAm, Shell e integración.
-- **RupaRupa (Christopher):** `process/` — tabla PCB, estados, asignación de PID y planificadores FCFS / Round Robin.
+- **Christopher:** `process/` — tabla PCB, estados, asignación de PID y planificadores FCFS / Round Robin.
 - **Santiago:** `threads/`, `deadlock/` — hilos cooperativos, mutex, semáforos y algoritmo de detección de deadlocks.
-- **Winki (Jose):** `memory/`, `io/`, `filesystem/` — paginación FIFO simulada, búferes de E/S y sistema de archivos en RAM.
+- **Jose:** `memory/`, `io/`, `filesystem/` — paginación FIFO simulada, búferes de E/S y sistema de archivos en RAM.
 
 ## Limitaciones Conocidas
 
