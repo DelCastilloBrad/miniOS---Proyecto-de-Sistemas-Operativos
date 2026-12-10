@@ -27,4 +27,5 @@ Estructuras públicas:
 ## 4. Manejo de Errores y Alcance
 
 - Todas las funciones rechazan punteros nulos, `count == 0` y rangos fuera de `0..15` o `0..3` devolviendo `-1` (o `0` en predicados booleanos).
+- En la Shell, `mem` muestra estadísticas y la tabla de marcos (`F0..F3`), mientras `alloc <n>` y `access <p>` muestran cada acierto (`[HIT]`), fallo (`[FAULT, loaded]`) o desalojo (`[FAULT, FIFO evict page X]`).
 - **Simulación por software:** no configura la MMU x86, el registro `CR3` ni almacena contenido real en bloques de 256 bytes.

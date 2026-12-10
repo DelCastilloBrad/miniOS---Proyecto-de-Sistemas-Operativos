@@ -1,71 +1,59 @@
-
-# Process Manager — miniOS
+# Process Manager & CPU Scheduler — miniOS
 
 ## 1. Objetivo
 
-Implementar un gestor lógico de procesos para miniOS que permita
-crear, identificar, consultar, cambiar el estado y finalizar procesos.
+Implementar un gestor lógico de procesos para miniOS que permita crear, identificar, consultar, cambiar el estado, finalizar procesos y planificar su ejecución mediante los algoritmos **FCFS** y **Round Robin**.
 
 ## 2. Process Control Block (PCB)
 
-Cada proceso se representa mediante una estructura ProcessInfo.
+Cada proceso se representa mediante la estructura `ProcessInfo` ([process.h](process.h)):
 
 | Campo | Descripción |
-|---|---|
-| pid | Identificador único |
-| name | Nombre del proceso |
-| state | Estado actual |
-| arrival_time | Tiempo de llegada |
-| burst_time | Ráfaga estimada |
-| remaining_time | Tiempo restante |
-| waiting_time | Tiempo de espera |
-| turnaround_time | Tiempo de retorno |
-
-Los campos de planificación se inicializan en cero y se utilizarán
-en la siguiente etapa del proyecto.
+| :--- | :--- |
+| `pid` | Identificador único monotónico |
+| `name` | Nombre del proceso (hasta 31 caracteres) |
+| `state` | Estado actual (`NEW`, `READY`, `RUNNING`, `BLOCKED`, `TERMINATED`) |
+| `arrival_time` | Tiempo de llegada |
+| `burst_time` | Ráfaga de CPU estimada |
+| `remaining_time` | Tiempo restante de ejecución |
+| `start_time` | Instante de primer inicio en CPU |
+| `completion_time` | Instante de finalización |
+| `waiting_time` | Tiempo de espera acumulado |
+| `turnaround_time` | Tiempo de retorno (`completion_time - arrival_time`) |
 
 ## 3. Estados
 
-- NEW: proceso creado, aún no preparado.
-- READY: proceso preparado para ejecutarse.
-- RUNNING: proceso seleccionado para ejecución.
-- BLOCKED: proceso que espera un evento o recurso.
-- TERMINATED: proceso finalizado.
+- `NEW`: proceso recién creado, previo a preparación.
+- `READY`: proceso preparado para ejecutarse.
+- `RUNNING`: proceso seleccionado para ejecución.
+- `BLOCKED`: proceso que espera un evento o recurso.
+- `TERMINATED`: proceso finalizado.
 
-En esta versión, process_create() asigna directamente READY.
+`process_create()` inicializa el proceso directamente en estado `READY` y `process_set_state()` valida las transiciones permitidas.
 
 ## 4. Operaciones públicas
 
-- process_init(): inicializa la tabla.
-- process_create(name): registra un proceso y devuelve su PID.
-- process_terminate(pid): finaliza un proceso.
-- process_set_state(pid, state): cambia el estado si la transición es válida.
-- process_get_count(): devuelve la cantidad de procesos activos.
-- process_get_info(index, out): consulta un proceso activo por posición.
-- process_state_name(state): devuelve el nombre textual de un estado.
+- `process_init()`: inicializa la tabla de PCBs.
+- `process_create(name)`: registra un proceso y devuelve su PID o código de error negativo.
+- `process_terminate(pid)`: finaliza un proceso y libera su ranura en tabla.
+- `process_set_state(pid, new_state)`: cambia el estado si la transición es válida.
+- `process_set_burst(pid, arrival_time, burst_time)`: registra llegada y ráfaga, reiniciando métricas.
+- `process_advance_pid(next_value)`: avanza el generador monotónico de PIDs sin retroceso.
+- `process_schedule_fcfs(slices, cap, out_count)`: ejecuta simulación FCFS y calcula métricas por proceso.
+- `process_schedule_rr(quantum, slices, cap, out_count)`: ejecuta simulación Round Robin y calcula métricas por proceso.
+- `process_get_count()`, `process_get_info(index, out)`, `process_get_by_pid(pid, out)`, `process_state_name(state)`: consultas de estado.
 
-## 5. Estructura interna
+## 5. Estructura interna y métricas en Shell
 
-La tabla tiene una capacidad máxima de 16 procesos.
-Los espacios de procesos terminados pueden reutilizarse.
-Los PID no se reutilizan durante la ejecución normal del gestor.
+La tabla soporta hasta `PROCESS_MAX_COUNT = 16` procesos activos. Las ranuras de procesos terminados se reutilizan sin reutilizar PIDs. En [shell.c](../shell/shell.c), el comando `sched <fcfs|rr> [quantum]` imprime las rodajas de ejecución, la tabla alineada de `ps` y los promedios `avg_wait` y `avg_tat`.
 
 ## 6. Alcance y limitaciones
 
-El gestor administra metadatos y estados de procesos.
-No crea tareas ejecutables, no cambia el contexto de CPU y no
-implementa multitarea real.
-
-FCFS y Round Robin se implementarán en la siguiente etapa.
+El gestor administra metadatos y simulaciones deterministas de planificación. No crea espacios de memoria independientes, no realiza cambio de contexto de CPU por hardware ni usa interrupciones de reloj.
 
 ## 7. Pruebas
 
-Se verifican:
-- Inicialización.
-- Creación y asignación de PID.
-- Consulta del PCB.
-- Transiciones válidas e inválidas.
-- Finalización.
-- Capacidad máxima.
-- Reutilización de espacios.
-- Unicidad de PID.
+Verificadas en [process_test.c](../tests/process_test.c) (53 comprobaciones) y en QEMU ([qemu_test.py](../tests/qemu_test.py)):
+- Unicidad y agotamiento de PIDs, capacidad máxima (16) y reutilización de ranuras.
+- Transiciones válidas e inválidas de estado.
+- Registro de ráfagas, desempates por PID, huecos inactivos de CPU, FCFS y Round Robin (`q=1`, `q=2`, `q > max_burst`).

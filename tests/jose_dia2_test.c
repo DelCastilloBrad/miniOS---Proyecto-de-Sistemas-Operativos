@@ -152,6 +152,46 @@ static void test_io(void)
 
     check(io_write(oversized) == -1,
           "Reject oversized output");
+
+    /* Circular wrap-around and atomic overflow rejection tests. */
+    {
+        char wrap_chunk[81];
+        char wrap_read[81];
+        IoStats stats;
+
+        for (i = 0; i < 80; i++)
+            wrap_chunk[i] = 'A';
+        wrap_chunk[80] = '\0';
+
+        io_init();
+        check(io_feed_input(wrap_chunk) == 0 &&
+                  io_read(wrap_read, sizeof(wrap_read)) == 80 &&
+                  io_feed_input(wrap_chunk) == 0 &&
+                  io_read(wrap_read, sizeof(wrap_read)) == 80 &&
+                  strcmp(wrap_read, wrap_chunk) == 0,
+              "Circular input buffer wraps around cleanly");
+
+        check(io_write(wrap_chunk) == 0 &&
+                  io_get_output(wrap_read, sizeof(wrap_read)) == 80 &&
+                  io_write(wrap_chunk) == 0 &&
+                  io_get_output(wrap_read, sizeof(wrap_read)) == 80 &&
+                  strcmp(wrap_read, wrap_chunk) == 0,
+              "Circular output buffer wraps around and drains cleanly");
+
+        /* Partial overflow must not mutate buffer. */
+        check(io_feed_input("abc") == 0 &&
+                  io_feed_input(oversized) == -1 &&
+                  io_read(wrap_read, sizeof(wrap_read)) == 3 &&
+                  strcmp(wrap_read, "abc") == 0,
+              "Atomic rejection leaves existing ring data intact");
+
+        io_get_stats(&stats);
+        check(stats.input_used == 0u &&
+                  stats.output_used == 0u &&
+                  stats.total_in_bytes == 163u &&
+                  stats.total_out_bytes == 160u,
+              "Circular IO stats track cumulative bytes");
+    }
 }
 
 static void test_filesystem(void)

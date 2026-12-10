@@ -1,5 +1,5 @@
 #include "process.h"
-#include <limits.h>
+#include "../include/common.h"
 
 static ProcessInfo process_table[PROCESS_MAX];
 static int process_used[PROCESS_MAX];

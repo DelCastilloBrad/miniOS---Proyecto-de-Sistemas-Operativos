@@ -10,7 +10,7 @@
 #include "io.h"
 #include "filesystem.h"
 
-#include <limits.h>
+#include "../include/common.h"
 
 #define SHELL_INPUT_SIZE 128u
 #define SHELL_MAX_TOKENS 5u
@@ -152,6 +152,91 @@ static void write_int(int value)
     write_uint((unsigned int)value);
 }
 
+static unsigned int uint_digits(unsigned int value)
+{
+    unsigned int digits = 1u;
+
+    while (value >= 10u)
+    {
+        value /= 10u;
+        digits++;
+    }
+
+    return digits;
+}
+
+static void write_spaces(unsigned int count)
+{
+    unsigned int i;
+
+    for (i = 0u; i < count; i++)
+    {
+        terminal_putchar(' ');
+    }
+}
+
+static void write_str_padded(const char *text, unsigned int width)
+{
+    unsigned int len = str_length(text);
+
+    terminal_write(text);
+    if (len < width)
+    {
+        write_spaces(width - len);
+    }
+}
+
+static void write_uint_padded(unsigned int value, unsigned int width)
+{
+    unsigned int len = uint_digits(value);
+
+    write_uint(value);
+    if (len < width)
+    {
+        write_spaces(width - len);
+    }
+}
+
+static void write_int_padded(int value, unsigned int width)
+{
+    unsigned int len = (value < 0)
+                           ? uint_digits((unsigned int)(-(value + 1)) + 1u) + 1u
+                           : uint_digits((unsigned int)value);
+
+    write_int(value);
+    if (len < width)
+    {
+        write_spaces(width - len);
+    }
+}
+
+static void write_fixed2(unsigned int total, unsigned int count)
+{
+    unsigned int whole;
+    unsigned int rem;
+    unsigned int frac;
+
+    if (count == 0u)
+    {
+        terminal_write("0.00");
+        return;
+    }
+
+    whole = total / count;
+    rem = total % count;
+    frac = (rem * 100u + count / 2u) / count;
+    if (frac >= 100u)
+    {
+        whole++;
+        frac -= 100u;
+    }
+
+    write_uint(whole);
+    terminal_putchar('.');
+    terminal_putchar((char)('0' + (frac / 10u)));
+    terminal_putchar((char)('0' + (frac % 10u)));
+}
+
 static void shell_read_line(char *buffer, unsigned int capacity)
 {
     unsigned int length = 0u;
@@ -291,7 +376,7 @@ static void shell_print_help(void)
     terminal_write(" [Base]    help, clear, about\n");
     terminal_write(" [Process] ps, run <name> [arr] [burst], kill <pid>, sched <fcfs|rr> [q]\n");
     terminal_write(" [Sync]    threads, sync, deadlock\n");
-    terminal_write(" [Memory]  mem, paging, alloc <n>, free <start> <n>\n");
+    terminal_write(" [Memory]  mem, paging, alloc <n>, access <p>, free <start> <n>\n");
     terminal_write(" [I/O]     io <text>\n");
     terminal_write(" [FS]      ls, touch <name>, write <name> <text>, cat <name>, rm <name>\n");
 }
@@ -325,18 +410,12 @@ static void cmd_ps(void)
             continue;
         }
 
-        write_int(info.pid);
-        terminal_write("    ");
-        terminal_write(info.name);
-        terminal_write("  ");
-        terminal_write(process_state_name(info.state));
-        terminal_write("  ");
-        write_uint(info.arrival_time);
-        terminal_write("  ");
-        write_uint(info.burst_time);
-        terminal_write("  ");
-        write_uint(info.waiting_time);
-        terminal_write("  ");
+        write_int_padded(info.pid, 5u);
+        write_str_padded(info.name, 17u);
+        write_str_padded(process_state_name(info.state), 12u);
+        write_uint_padded(info.arrival_time, 5u);
+        write_uint_padded(info.burst_time, 7u);
+        write_uint_padded(info.waiting_time, 6u);
         write_uint(info.turnaround_time);
         terminal_putchar('\n');
     }
@@ -412,12 +491,19 @@ static void cmd_kill(const char *tokens[], unsigned int argc)
     terminal_putchar('\n');
 }
 
+#define SHELL_SCHED_SLICE_CAP 128u
+
 static void cmd_sched(const char *tokens[], unsigned int argc)
 {
-    SchedulerSlice slices[64];
+    SchedulerSlice slices[SHELL_SCHED_SLICE_CAP];
     unsigned int slice_count = 0u;
     unsigned int quantum = 2u;
+    int is_rr = 0;
     int scheduled;
+    unsigned int total_wait = 0u;
+    unsigned int total_tat = 0u;
+    unsigned int proc_count;
+    unsigned int avg_count = 0u;
     unsigned int i;
 
     if (argc < 2u || argc > 3u)
@@ -433,7 +519,7 @@ static void cmd_sched(const char *tokens[], unsigned int argc)
             terminal_write("Usage: sched fcfs\n");
             return;
         }
-        scheduled = process_schedule_fcfs(slices, 64u, &slice_count);
+        scheduled = process_schedule_fcfs(slices, SHELL_SCHED_SLICE_CAP, &slice_count);
     }
     else if (str_equals(tokens[1], "rr"))
     {
@@ -442,7 +528,9 @@ static void cmd_sched(const char *tokens[], unsigned int argc)
             terminal_write("Error: quantum must be > 0.\n");
             return;
         }
-        scheduled = process_schedule_rr(quantum, slices, 64u, &slice_count);
+        is_rr = 1;
+        scheduled = process_schedule_rr(
+            quantum, slices, SHELL_SCHED_SLICE_CAP, &slice_count);
     }
     else
     {
@@ -470,13 +558,51 @@ static void cmd_sched(const char *tokens[], unsigned int argc)
         terminal_write("-");
         write_uint(slices[i].end_time);
     }
+    if (slice_count == SHELL_SCHED_SLICE_CAP)
+    {
+        terminal_write(" ... (display limit 128 slices)");
+    }
     terminal_putchar('\n');
     cmd_ps();
+
+    proc_count = process_get_count();
+    for (i = 0u; i < proc_count; i++)
+    {
+        ProcessInfo info;
+
+        if (process_get_info(i, &info) == 0 &&
+            (info.state == PROCESS_READY || info.state == PROCESS_RUNNING) &&
+            info.burst_time > 0u)
+        {
+            total_wait += info.waiting_time;
+            total_tat += info.turnaround_time;
+            avg_count++;
+        }
+    }
+
+    terminal_write("Averages (");
+    if (is_rr)
+    {
+        terminal_write("RR q=");
+        write_uint(quantum);
+    }
+    else
+    {
+        terminal_write("FCFS");
+    }
+    terminal_write("): processes=");
+    write_uint(avg_count);
+    terminal_write(" avg_wait=");
+    write_fixed2(total_wait, avg_count);
+    terminal_write(" avg_tat=");
+    write_fixed2(total_tat, avg_count);
+    terminal_putchar('\n');
 }
 
 static void cmd_mem(void)
 {
     MemoryStats stats;
+    unsigned int i;
 
     memory_get_stats(&stats);
     terminal_write("Memory stats: allocated=");
@@ -491,6 +617,29 @@ static void cmd_mem(void)
     write_uint(stats.page_faults);
     terminal_write(" replacements=");
     write_uint(stats.replacements);
+    terminal_putchar('\n');
+
+    terminal_write("Frames:");
+    for (i = 0u; i < MEMORY_FRAME_COUNT; i++)
+    {
+        FrameEntry frame;
+
+        terminal_write(" [F");
+        write_uint(i);
+        terminal_write(":");
+        if (memory_get_frame_info(i, &frame) == 0 && frame.occupied)
+        {
+            terminal_write("P");
+            write_int(frame.page_index);
+            terminal_write(" t=");
+            write_uint(frame.loaded_at);
+        }
+        else
+        {
+            terminal_write("FREE");
+        }
+        terminal_write("]");
+    }
     terminal_putchar('\n');
 }
 
@@ -522,6 +671,55 @@ static void cmd_paging(void)
     }
 }
 
+static int access_and_report_page(unsigned int page)
+{
+    FrameEntry before_frames[MEMORY_FRAME_COUNT];
+    MemoryStats stats_before;
+    MemoryStats stats_after;
+    int was_resident;
+    int frame;
+    unsigned int i;
+
+    for (i = 0u; i < MEMORY_FRAME_COUNT; i++)
+    {
+        memory_get_frame_info(i, &before_frames[i]);
+    }
+    memory_get_stats(&stats_before);
+    was_resident = memory_is_resident(page);
+
+    frame = memory_access(page);
+    if (frame < 0)
+    {
+        terminal_write("Error: page ");
+        write_uint(page);
+        terminal_write(" is not allocated or out of range.\n");
+        return -1;
+    }
+
+    memory_get_stats(&stats_after);
+
+    terminal_write("  access page ");
+    write_uint(page);
+    terminal_write(" -> frame ");
+    write_int(frame);
+    if (was_resident)
+    {
+        terminal_write(" [HIT]\n");
+    }
+    else if (stats_after.replacements > stats_before.replacements)
+    {
+        terminal_write(" [FAULT, FIFO evict page ");
+        write_int(before_frames[frame].page_index);
+        terminal_write("]\n");
+    }
+    else
+    {
+        terminal_write(" [FAULT, loaded]\n");
+    }
+
+    return 0;
+}
+
 static void cmd_alloc(const char *tokens[], unsigned int argc)
 {
     unsigned int count = 0u;
@@ -548,16 +746,26 @@ static void cmd_alloc(const char *tokens[], unsigned int argc)
 
     for (i = 0u; i < count; i++)
     {
-        int frame = memory_access(first_page + i);
-
-        terminal_write("  access page ");
-        write_uint(first_page + i);
-        terminal_write(" -> frame ");
-        write_int(frame);
-        terminal_putchar('\n');
+        access_and_report_page(first_page + i);
     }
 
     cmd_mem();
+}
+
+static void cmd_access(const char *tokens[], unsigned int argc)
+{
+    unsigned int page = 0u;
+
+    if (argc != 2u || parse_uint(tokens[1], &page) != 0)
+    {
+        terminal_write("Usage: access <page>\n");
+        return;
+    }
+
+    if (access_and_report_page(page) == 0)
+    {
+        cmd_mem();
+    }
 }
 
 static void cmd_free(const char *tokens[], unsigned int argc)
@@ -591,6 +799,7 @@ static void cmd_io(const char *tokens[], unsigned int argc)
 {
     char in_buf[IO_BUFFER_SIZE];
     char out_buf[IO_BUFFER_SIZE];
+    IoStats io_stats;
     int read_len;
     int out_len;
 
@@ -602,12 +811,8 @@ static void cmd_io(const char *tokens[], unsigned int argc)
 
     if (io_feed_input(tokens[1]) != 0)
     {
-        io_init();
-        if (io_feed_input(tokens[1]) != 0)
-        {
-            terminal_write("Error: input exceeds IO buffer capacity.\n");
-            return;
-        }
+        terminal_write("Error: input exceeds IO circular buffer capacity.\n");
+        return;
     }
 
     read_len = io_read(in_buf, sizeof(in_buf));
@@ -619,12 +824,8 @@ static void cmd_io(const char *tokens[], unsigned int argc)
 
     if (io_write(in_buf) != 0)
     {
-        io_init();
-        if (io_write(in_buf) != 0)
-        {
-            terminal_write("Error: output exceeds IO buffer capacity.\n");
-            return;
-        }
+        terminal_write("Error: output exceeds IO circular buffer capacity.\n");
+        return;
     }
 
     out_len = io_get_output(out_buf, sizeof(out_buf));
@@ -634,11 +835,173 @@ static void cmd_io(const char *tokens[], unsigned int argc)
         return;
     }
 
+    io_get_stats(&io_stats);
     terminal_write("IO output (");
     write_int(out_len);
     terminal_write(" bytes): ");
     terminal_write(out_buf);
+    terminal_write("\nIO ring: in=");
+    write_uint(io_stats.input_used);
+    terminal_write("/");
+    write_uint(IO_MAX_DATA_LEN);
+    terminal_write(" out=");
+    write_uint(io_stats.output_used);
+    terminal_write("/");
+    write_uint(IO_MAX_DATA_LEN);
+    terminal_write(" total_in=");
+    write_uint(io_stats.total_in_bytes);
+    terminal_write(" total_out=");
+    write_uint(io_stats.total_out_bytes);
     terminal_putchar('\n');
+}
+
+static void cmd_threads(void)
+{
+    ThreadsDemoReport report;
+
+    if (threads_demo_run(&report) != 0)
+    {
+        terminal_write("[FAIL] Threads demo failed.\n");
+        return;
+    }
+
+    terminal_write("=== Threads: Shared Counter (2 threads x ");
+    write_uint(report.increments_per_thread);
+    terminal_write(" inc, expected=");
+    write_uint(report.expected_count);
+    terminal_write(") ===\n");
+    terminal_write("  [Unprotected] actual=");
+    write_uint(report.unprotected_actual);
+    terminal_write(" lost=");
+    write_uint(report.unprotected_lost);
+    terminal_write(" (race condition)\n");
+    terminal_write("  [KernelMutex] actual=");
+    write_uint(report.protected_actual);
+    terminal_write(" lost=");
+    write_uint(report.protected_lost);
+    terminal_write(" contentions=");
+    write_uint(report.mutex_contentions);
+    terminal_putchar('\n');
+    terminal_write("[OK] Threads demo passed (protected counter=");
+    write_uint(report.protected_actual);
+    terminal_write(").\n");
+}
+
+static void cmd_sync(void)
+{
+    SyncDemoReport report;
+
+    if (synchronization_demo_run(&report) != 0)
+    {
+        terminal_write("[FAIL] Synchronization demo failed.\n");
+        return;
+    }
+
+    terminal_write("=== Synchronization: Mutex & Semaphore ===\n");
+    terminal_write("  Mutex: T1 lock=OK(owner=");
+    write_int(report.mutex_owner_during_lock);
+    terminal_write(") T2 lock=BUSY(");
+    write_int(report.mutex_t2_blocked);
+    terminal_write(") T2 unlock=DENIED(");
+    write_int(report.mutex_t2_unlock_rejected);
+    terminal_write(") T1 unlock=OK\n");
+    terminal_write("  Semaphore(init=");
+    write_uint(report.sem_init_val);
+    terminal_write(",max=");
+    write_uint(report.sem_max_val);
+    terminal_write("): wait->OK(val=");
+    write_uint(report.sem_val_after_wait1);
+    terminal_write(") wait2->BUSY sigx2->OK(val=");
+    write_uint(report.sem_val_at_max);
+    terminal_write(") sig3->FULL\n");
+    terminal_write("  Binary semaphore counter: expected=");
+    write_uint(report.sem_counter_expected);
+    terminal_write(" actual=");
+    write_uint(report.sem_counter_actual);
+    terminal_write(" contentions=");
+    write_uint(report.sem_contentions);
+    terminal_putchar('\n');
+    terminal_write("[OK] Synchronization demo passed.\n");
+}
+
+static void print_deadlock_matrix(const DeadlockSystem *sys)
+{
+    unsigned int i;
+    unsigned int j;
+
+    terminal_write("  Avail=[");
+    for (j = 0u; j < sys->resource_count; j++)
+    {
+        if (j > 0u)
+        {
+            terminal_putchar(' ');
+        }
+        write_uint(sys->available[j]);
+    }
+    terminal_write("]\n");
+
+    for (i = 0u; i < sys->process_count; i++)
+    {
+        terminal_write("  P");
+        write_uint(i);
+        terminal_write(": Alloc=[");
+        for (j = 0u; j < sys->resource_count; j++)
+        {
+            if (j > 0u)
+            {
+                terminal_putchar(' ');
+            }
+            write_uint(sys->allocation[i][j]);
+        }
+        terminal_write("] Req=[");
+        for (j = 0u; j < sys->resource_count; j++)
+        {
+            if (j > 0u)
+            {
+                terminal_putchar(' ');
+            }
+            write_uint(sys->request[i][j]);
+        }
+        terminal_write("]\n");
+    }
+}
+
+static void cmd_deadlock(void)
+{
+    DeadlockDemoReport report;
+    int i;
+
+    if (deadlock_demo_run(&report) != 0)
+    {
+        terminal_write("[FAIL] Deadlock detection demo failed.\n");
+        return;
+    }
+
+    terminal_write("=== Deadlock Detection & Recovery ===\n");
+    terminal_write("[1] Safe (2P, 1R): deadlocked=");
+    write_int(report.safe_count);
+    terminal_write(" -> SAFE\n");
+
+    terminal_write("[2] Circular Wait (3P, 2R):\n");
+    print_deadlock_matrix(&report.cycle_sys);
+    terminal_write("  Detected (");
+    write_int(report.cycle_count);
+    terminal_write("):");
+    for (i = 0; i < report.cycle_count; i++)
+    {
+        terminal_write(" P");
+        write_uint(report.cycle_deadlocked[i]);
+    }
+    terminal_write(" (P0->R1->P1->R0->P0)\n");
+
+    terminal_write("[3] Recovery (preempt P0): Avail=[");
+    write_uint(report.recovered_sys.available[0]);
+    terminal_putchar(' ');
+    write_uint(report.recovered_sys.available[1]);
+    terminal_write("] deadlocked=");
+    write_int(report.recovered_count);
+    terminal_write(" -> SAFE\n");
+    terminal_write("[OK] Deadlock detection demo passed (safe + circular).\n");
 }
 
 static void cmd_ls(void)
@@ -755,21 +1118,15 @@ void shell_execute_line(const char *line)
     }
     else if (str_equals(tokens[0], "threads"))
     {
-        terminal_write(threads_demo() == 0
-                           ? "[OK] Threads demo passed (counter=10).\n"
-                           : "[FAIL] Threads demo failed.\n");
+        cmd_threads();
     }
     else if (str_equals(tokens[0], "sync"))
     {
-        terminal_write(synchronization_demo() == 0
-                           ? "[OK] Synchronization demo passed.\n"
-                           : "[FAIL] Synchronization demo failed.\n");
+        cmd_sync();
     }
     else if (str_equals(tokens[0], "deadlock"))
     {
-        terminal_write(deadlock_demo() == 0
-                           ? "[OK] Deadlock detection demo passed (safe + circular).\n"
-                           : "[FAIL] Deadlock detection demo failed.\n");
+        cmd_deadlock();
     }
     else if (str_equals(tokens[0], "mem"))
     {
@@ -782,6 +1139,10 @@ void shell_execute_line(const char *line)
     else if (str_equals(tokens[0], "alloc"))
     {
         cmd_alloc(tokens, argc);
+    }
+    else if (str_equals(tokens[0], "access"))
+    {
+        cmd_access(tokens, argc);
     }
     else if (str_equals(tokens[0], "free"))
     {

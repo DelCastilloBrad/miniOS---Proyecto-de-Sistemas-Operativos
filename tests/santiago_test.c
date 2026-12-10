@@ -261,6 +261,35 @@ static void test_deadlock(void)
     printf("[OK] Deadlock detection validation, safe, and circular-wait scenarios\n");
 }
 
+static void test_demo_reports(void)
+{
+    ThreadsDemoReport t_rep;
+    SyncDemoReport s_rep;
+    DeadlockDemoReport d_rep;
+
+    assert(threads_demo_run(&t_rep) == 0);
+    assert(t_rep.expected_count == 10u);
+    assert(t_rep.unprotected_actual == 5u);
+    assert(t_rep.unprotected_lost == 5u);
+    assert(t_rep.protected_actual == 10u);
+    assert(t_rep.protected_lost == 0u);
+    assert(t_rep.mutex_contentions > 0u);
+
+    assert(synchronization_demo_run(&s_rep) == 0);
+    assert(s_rep.mutex_t1_lock == 0);
+    assert(s_rep.mutex_t2_blocked == 1);
+    assert(s_rep.mutex_t2_unlock_rejected == -1);
+    assert(s_rep.sem_counter_actual == 10u);
+
+    assert(deadlock_demo_run(&d_rep) == 0);
+    assert(d_rep.safe_count == 0);
+    assert(d_rep.cycle_count == 2);
+    assert(d_rep.cycle_deadlocked[0] == 0u && d_rep.cycle_deadlocked[1] == 1u);
+    assert(d_rep.recovered_count == 0);
+
+    printf("[OK] Detailed demo reports (race condition, sync, deadlock recovery)\n");
+}
+
 int main(void)
 {
     printf("=== SANTIAGO MODULE TESTS ===\n\n");
@@ -268,6 +297,7 @@ int main(void)
     test_threads();
     test_synchronization();
     test_deadlock();
+    test_demo_reports();
 
     assert(threads_demo() == 0);
     assert(threads_get_count() == 0u);

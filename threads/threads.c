@@ -1,7 +1,7 @@
 
 #include "threads.h"
 
-#include <limits.h>
+#include "../include/common.h"
 
 /* Internal Thread Control Block (TCB). */
 typedef struct
@@ -164,17 +164,26 @@ int threads_run(unsigned int max_rounds)
 
             if (result == 1)
             {
-                thread_table[i].state = THREAD_TERMINATED;
-                active_count--;
+                if (thread_table[i].state != THREAD_TERMINATED)
+                {
+                    thread_table[i].state = THREAD_TERMINATED;
+                    active_count--;
+                }
             }
             else if (result == 0)
             {
-                thread_table[i].state = THREAD_READY;
+                if (thread_table[i].state == THREAD_RUNNING)
+                {
+                    thread_table[i].state = THREAD_READY;
+                }
             }
             else
             {
-                thread_table[i].state = THREAD_TERMINATED;
-                active_count--;
+                if (thread_table[i].state != THREAD_TERMINATED)
+                {
+                    thread_table[i].state = THREAD_TERMINATED;
+                    active_count--;
+                }
                 return THREAD_ERROR_INVALID_STEP;
             }
         }
@@ -197,6 +206,40 @@ int threads_run(unsigned int max_rounds)
 unsigned int threads_get_count(void)
 {
     return active_count;
+}
+
+/* Update the state of an active thread. */
+int thread_set_state(int tid, ThreadState new_state)
+{
+    unsigned int i;
+
+    if (tid <= 0 ||
+        new_state < THREAD_READY ||
+        new_state > THREAD_TERMINATED)
+    {
+        return -1;
+    }
+
+    for (i = 0u; i < THREAD_MAX_COUNT; i++)
+    {
+        if (thread_table[i].occupied &&
+            thread_table[i].state != THREAD_TERMINATED &&
+            thread_table[i].tid == tid)
+        {
+            if (new_state == THREAD_TERMINATED)
+            {
+                thread_table[i].state = THREAD_TERMINATED;
+                active_count--;
+            }
+            else
+            {
+                thread_table[i].state = new_state;
+            }
+            return 0;
+        }
+    }
+
+    return -1;
 }
 
 /* Get information about an active thread. */

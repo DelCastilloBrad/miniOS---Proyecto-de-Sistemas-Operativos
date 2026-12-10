@@ -21,7 +21,7 @@ C_SOURCES = kernel/kernel.c kernel/terminal.c \
 
 OBJECTS = build/boot.o $(patsubst %.c,build/%.o,$(C_SOURCES))
 
-.PHONY: all iso run clean check
+.PHONY: all iso run clean check test test-unit test-qemu
 
 all: iso
 
@@ -47,6 +47,22 @@ iso: check
 
 run: iso
 	qemu-system-i386 -cdrom build/minios.iso -m 128M -no-reboot -no-shutdown
+
+test-unit:
+	mkdir -p build/tests
+	$(CC) -std=gnu99 -Wall -Wextra -Werror -pedantic -Iprocess process/process.c tests/process_test.c -o build/tests/process_test
+	./build/tests/process_test
+	$(CC) -std=gnu99 -Wall -Wextra -Werror -Ithreads -Ideadlock threads/threads.c threads/sync.c threads/demo.c deadlock/deadlock.c tests/santiago_test.c -o build/tests/santiago_test
+	./build/tests/santiago_test
+	$(CC) -std=gnu99 -Wall -Wextra -Werror -Imemory -Iio -Ifilesystem memory/memory.c io/io.c filesystem/filesystem.c tests/jose_dia2_test.c -o build/tests/jose_dia2_test
+	./build/tests/jose_dia2_test
+	$(CC) -std=gnu99 -Wall -Wextra -Werror -Imemory -Iio -Ifilesystem memory/memory.c io/io.c filesystem/filesystem.c tests/jose_test.c -o build/tests/jose_test
+	./build/tests/jose_test
+
+test-qemu: iso
+	python3 tests/qemu_test.py build/minios.iso
+
+test: test-unit test-qemu
 
 clean:
 	rm -rf build/

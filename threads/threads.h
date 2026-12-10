@@ -54,6 +54,9 @@ unsigned int threads_get_count(void);
 /* Obtain information about an active thread. */
 int thread_get_info(unsigned int index, ThreadInfo *out);
 
+/* Update the state of an active thread (e.g. THREAD_BLOCKED / THREAD_READY). */
+int thread_set_state(int tid, ThreadState new_state);
+
 /* Run the thread demonstration. */
 int threads_demo(void);
 

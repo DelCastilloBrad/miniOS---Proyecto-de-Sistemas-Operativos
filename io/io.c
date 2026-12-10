@@ -1,105 +1,132 @@
 
 #include "io.h"
 
-static char input_buffer[IO_BUFFER_SIZE];
-static char output_buffer[IO_BUFFER_SIZE];
+typedef struct
+{
+    char data[IO_BUFFER_SIZE];
+    unsigned int head;
+    unsigned int tail;
+    unsigned int count;
+    unsigned int total_written;
+} RingBuffer;
 
-static unsigned int input_length;
-static unsigned int input_position;
-static unsigned int output_length;
+static RingBuffer input_ring;
+static RingBuffer output_ring;
 
-void io_init(void)
+static unsigned int str_len(const char *data)
+{
+    unsigned int len = 0u;
+
+    while (data[len] != '\0')
+    {
+        len++;
+    }
+
+    return len;
+}
+
+static void ring_init(RingBuffer *ring)
 {
     unsigned int i;
 
-    input_length = 0;
-    input_position = 0;
-    output_length = 0;
+    ring->head = 0u;
+    ring->tail = 0u;
+    ring->count = 0u;
+    ring->total_written = 0u;
 
-    for (i = 0; i < IO_BUFFER_SIZE; i++)
+    for (i = 0u; i < IO_BUFFER_SIZE; i++)
     {
-        input_buffer[i] = '\0';
-        output_buffer[i] = '\0';
+        ring->data[i] = '\0';
     }
+}
+
+static int ring_push(RingBuffer *ring, const char *data)
+{
+    unsigned int len;
+    unsigned int i;
+
+    if (data == 0)
+    {
+        return -1;
+    }
+
+    len = str_len(data);
+    if (len > IO_MAX_DATA_LEN - ring->count)
+    {
+        return -1;
+    }
+
+    for (i = 0u; i < len; i++)
+    {
+        ring->data[ring->head] = data[i];
+        ring->head = (ring->head + 1u) % IO_BUFFER_SIZE;
+        ring->count++;
+    }
+
+    ring->total_written += len;
+    return 0;
+}
+
+static int ring_pop(RingBuffer *ring, char *buffer, unsigned int capacity)
+{
+    unsigned int copied = 0u;
+
+    if (buffer == 0 || capacity == 0u)
+    {
+        return -1;
+    }
+
+    while (ring->count > 0u && copied < capacity - 1u)
+    {
+        buffer[copied++] = ring->data[ring->tail];
+        ring->tail = (ring->tail + 1u) % IO_BUFFER_SIZE;
+        ring->count--;
+    }
+
+    buffer[copied] = '\0';
+    return (int)copied;
+}
+
+void io_init(void)
+{
+    ring_init(&input_ring);
+    ring_init(&output_ring);
 }
 
 int io_feed_input(const char *data)
 {
-    unsigned int i = 0;
-
-    if (data == 0)
-    {
-        return -1;
-    }
-
-    while (data[i] != '\0')
-    {
-        if (input_length >= IO_BUFFER_SIZE)
-        {
-            return -1;
-        }
-
-        input_buffer[input_length++] = data[i++];
-    }
-
-    return 0;
+    return ring_push(&input_ring, data);
 }
 
 int io_read(char *buffer, unsigned int capacity)
 {
-    unsigned int count = 0;
-
-    if (buffer == 0 || capacity == 0)
-    {
-        return -1;
-    }
-
-    while (input_position < input_length && count < capacity - 1)
-    {
-        buffer[count++] = input_buffer[input_position++];
-    }
-
-    buffer[count] = '\0';
-
-    return (int)count;
+    return ring_pop(&input_ring, buffer, capacity);
 }
 
 int io_write(const char *data)
 {
-    unsigned int i = 0;
-
-    if (data == 0)
-    {
-        return -1;
-    }
-
-    while (data[i] != '\0')
-    {
-        if (output_length >= IO_BUFFER_SIZE)
-        {
-            return -1;
-        }
-
-        output_buffer[output_length++] = data[i++];
-    }
-
-    return 0;
+    return ring_push(&output_ring, data);
 }
 
 int io_get_output(char *buffer, unsigned int capacity)
 {
-    unsigned int i;
-
-    if (buffer == 0 || capacity <= output_length)
+    if (buffer == 0 || capacity <= output_ring.count)
     {
         return -1;
     }
 
-    for (i = 0; i < output_length; i++)
+    return ring_pop(&output_ring, buffer, capacity);
+}
+
+void io_get_stats(IoStats *stats)
+{
+    if (stats == 0)
     {
-        buffer[i] = output_buffer[i];
+        return;
     }
 
-    buffer[output_length] = '\0';
-    return (int)output_length;
+    stats->input_used = input_ring.count;
+    stats->output_used = output_ring.count;
+    stats->total_in_bytes = input_ring.total_written;
+    stats->total_out_bytes = output_ring.total_written;
 }

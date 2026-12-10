@@ -1,70 +1,29 @@
 # Hilos y sincronización — miniOS
 
-## Día 2: Validación e integración
+## 1. Hilos cooperativos ([threads.h](threads.h), [threads.c](threads.c))
 
-### 1. Hilos cooperativos
+El gestor de hilos admite un máximo de `THREAD_MAX_COUNT = 8` hilos concurrentes cooperativos. Cada TCB interno contiene:
+- `tid`: identificador único monotónico.
+- `name`: nombre (hasta 31 caracteres).
+- `state`: `THREAD_READY`, `THREAD_RUNNING`, `THREAD_BLOCKED`, `THREAD_TERMINATED`.
+- `step`: función de *callback* (`ThreadStep`).
+- `context`: puntero de contexto del hilo.
 
-El gestor de hilos admite un máximo de 8 hilos.
+El planificador `threads_run(max_rounds)` ejecuta de forma cooperativa los hilos en estado `THREAD_READY` una vez por ronda. El *callback* devuelve `0` (continuar), `1` (finalizado) o `-1` (error). `thread_set_state()` permite transiciones explícitas a `THREAD_BLOCKED` o `THREAD_READY`.
 
-Cada hilo cuenta con:
-- Un identificador de hilo (TID) único.
-- Un estado de ejecución.
-- Una función de *callback* (retrollamada).
-- Un puntero de contexto.
+## 2. Sincronización ([sync.h](sync.h), [sync.c](sync.c))
 
-El planificador utiliza una ejecución cooperativa de tipo *round-robin* (turno rotativo).
-Cada hilo en estado «listo» (*READY*) ejecuta un paso de su *callback* por cada ronda.
+- `KernelMutex`: exclusión mutua con propiedad estricta (`owner_tid`); solo el hilo propietario puede liberar el mutex (`mutex_unlock`).
+- `KernelSemaphore`: semáforo contador acotado (`initial_value <= max_value`), con validación en `semaphore_wait` y `semaphore_signal`.
 
-El *callback* devuelve:
-- 0: continuar la ejecución.
-- 1: hilo completado.
-- -1: error de ejecución.
+Esta implementación modela la sincronización de forma lógica cooperativa sobre un único flujo de ejecución (sin instrucciones atómicas ni deshabilitación de interrupciones).
 
-Esta implementación no realiza cambios de contexto a nivel de hardware
-ni multitarea apropiativa (*preemptive multitasking*).
+## 3. Demostraciones reportables ([demo.h](demo.h), [demo.c](demo.c))
 
-### 2. Sincronización
+- `threads_demo_run(ThreadsDemoReport *)`: ejecuta dos hilos cooperativos con lectura, cesión de turno y escritura sobre un contador compartido (`2 × 5 = 10` incrementos), midiendo y contrastando el caso **sin protección** (condición de carrera con pérdida de actualizaciones) frente al caso **con `KernelMutex`** (exclusión mutua sin pérdidas y conteo de contenciones).
+- `synchronization_demo_run(SyncDemoReport *)`: valida reglas de propiedad de `KernelMutex`, límites de `KernelSemaphore` y protección del contador mediante semáforo binario.
+- `deadlock_demo_run(DeadlockDemoReport *)`: evalúa escenario seguro, espera circular (`P0` y `P1`) y recuperación mediante liberación/expropiación de recursos de `P0`.
 
-El módulo de sincronización proporciona:
+## 4. Integración y pruebas
 
-- Gestión de propiedad y exclusión mediante *mutex*.
-- Operaciones con semáforos contadores.
-- Validación de operaciones no válidas.
-
-La implementación actual modela la sincronización de forma lógica.
-No ofrece operaciones atómicas, seguridad frente a interrupciones
-ni colas de espera reales.
-
-### 3. Detección de interbloqueos (*deadlocks*)
-
-El detector de interbloqueos utiliza:
-
-- Una matriz de asignación.
-- Una matriz de solicitud.
-- Un vector de recursos disponibles.
-- Un vector de trabajo (*work vector*).
-- Un vector de finalización (*finish vector*).
-
-Identifica los procesos que no pueden completarse con los
-recursos disponibles en ese momento.
-
-### 4. Validación
-
-El módulo se valida mediante pruebas en el sistema anfitrión (*host*)
-y mediante compilación *freestanding* (independiente) de 32 bits.
-
-La cobertura de las pruebas incluye:
-- Creación y ejecución de hilos.
-- Capacidad de hilos.
-- Propiedad de *mutex*.
-- Límites de semáforos.
-- Asignación segura de recursos.
-- Detección de interbloqueos.
-
-### 5. Integración
-
-Las interfaces públicas están diseñadas para ser invocadas por
-el núcleo (*kernel*) o el *shell*, sin exponer las tablas internas.
-
-No se realizan modificaciones en el núcleo ni en el *Makefile*
-directamente desde la rama de este módulo.
+Las interfaces públicas devuelven estructuras de reporte independientes de VGA/terminal, permitiendo compilar y validar la lógica tanto en pruebas unitarias de anfitrión ([santiago_test.c](../tests/santiago_test.c)) como en la Shell de miniOS (`threads`, `sync`, `deadlock`) en QEMU ([qemu_test.py](../tests/qemu_test.py)).

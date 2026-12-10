@@ -58,4 +58,4 @@ Expected result: P0 and P1 are detected.
 - Static maximum of four processes and four resource types.
 - Resource quantities are represented as unsigned integers.
 - Detection is performed on a supplied resource snapshot.
-- Recovery and resource preemption are not implemented.
+- In `threads/demo.c` (`deadlock_demo_run`), the Shell `deadlock` command displays the matrices (`Avail`, `Alloc`, `Req`), the circular wait (`P0`, `P1`), and a bounded recovery step preempting `P0` to restore a safe state.

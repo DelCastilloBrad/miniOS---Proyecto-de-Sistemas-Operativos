@@ -7,6 +7,8 @@ static int altgr_active;
 static int extended_scancode;
 static int ignore_e1_bytes;
 static int dead_key;
+static int serial_input_available;
+static int last_serial_cr;
 
 /*
  * Spanish Latin American keyboard layout.
@@ -210,6 +212,8 @@ void keyboard_init(void)
     extended_scancode = 0;
     ignore_e1_bytes = 0;
     dead_key = 0;
+    serial_input_available = (inb(0x3FD) != 0xFF);
+    last_serial_cr = 0;
 }
 
 char keyboard_getchar(void)
@@ -221,10 +225,32 @@ char keyboard_getchar(void)
 
     for (;;)
     {
-        do
+        status = inb(0x64);
+        if ((status & 0x01) == 0)
         {
-            status = inb(0x64);
-        } while ((status & 0x01) == 0);
+            if (serial_input_available && (inb(0x3FD) & 0x01) != 0)
+            {
+                unsigned char serial_ch = inb(0x3F8);
+
+                if (serial_ch == '\r')
+                {
+                    last_serial_cr = 1;
+                    return '\n';
+                }
+                if (serial_ch == '\n' && last_serial_cr)
+                {
+                    last_serial_cr = 0;
+                    continue;
+                }
+                last_serial_cr = 0;
+                if (serial_ch == 0x7F)
+                {
+                    return '\b';
+                }
+                return (char)serial_ch;
+            }
+            continue;
+        }
 
         scancode = inb(0x60);
 
